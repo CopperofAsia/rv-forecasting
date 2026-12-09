@@ -15,8 +15,7 @@ window/label construction, chronological splits with a disjoint source/target
 partition and shared leakage cutoff, feature scaling, nested fractions), the
 baselines (persistence, linear, HAR), the target-only MLP, source pretraining +
 fine-tuning (full and output-layer-only), the RMSPE / data-efficiency metrics,
-and the experiment orchestrator with RMSPE-vs-fraction plots. Tuning the
-liquidity thresholds on the real audit and writing up results remain.
+and the experiment orchestrator with RMSPE-vs-fraction plots. The main experiment is completed. Remaining work includes optional 10-minute horizon analysis, robustness checks, and final paper integration.
 
 ## Layout
 
@@ -113,3 +112,49 @@ python -I scripts/compare_versions.py     # writes results/report/clean_vs_raw.*
 - Nested fractions take the earliest chronological rows, so each smaller budget
   is a prefix of the larger one; the same rows feed scratch and fine-tuning.
 - The feature standardizer is fit only on rows permitted to the training stage.
+
+
+## Update (Models & Experiments) — 2026-12
+
+针对中期报告中“神经网络未能击败线性基线”的问题，我们进行了深入诊断和代码修复。
+
+### 1. 诊断发现 (Diagnosis)
+The original output parameterization was poorly matched to the scale of
+the volatility target. The initial softplus output was approximately 0.693,
+while the target sigma values were around 0.001–0.003. We changed the model
+to predict log sigma and used target-scale bias initialization. This
+modification substantially improved optimization and predictive performance.
+
+The experiment supports the effectiveness of the revised parameterization.
+However, the exact contribution of each change (output space, loss,
+initialization, and training settings) has not been isolated through
+ablation experiments, so we do not claim that output parameterization
+alone explains the entire improvement.
+
+### 2. 代码修改 (Fix)
+- `rvf/models/mlp.py`：增加 `output` 和 `target_space` 参数。最终配置为 `output="linear"` 且 `target_space="log"`，即直接预测 \(\log \sigma_{30}\)。
+- `rvf/training/trainer.py`：损失函数改为对数空间的 MSE，并在模型初始化时用训练集标签的中位数初始化 Head bias。同时，在推理阶段加上物理边界截断 \([-9.5, -4.0]\)，防止指数爆炸。
+- `rvf/data/splits.py`：修复了标准化器对近恒定列的溢出警告。
+
+### 3. 最终配置与结果 (Final Config & Results)
+- 最终配置文件：`configs/final_v2.yaml`。
+- 主对比结果：修复后 `scratch@100%` 的 RMSPE 从中期报告的约 0.77 大幅下降至 0.3049，**成功击败了线性基线（0.3532）**。Full fine-tuning 在 1% 数据下达到 0.4140；Head-only fine-tuning 达到 0.3172，Zero-shot Transfer 为 0.3163，证明了跨股迁移学习的数据效率优势。
+- 运行方式：`python -I scripts/run_experiments.py --config configs/final_v2.yaml`
+
+## Final Evaluation Note — 2026-12
+
+The final aggregate evaluation uses 29 valid target stocks.
+
+CMA was assigned as a target stock, but it has no samples in the shared
+test period (starting at 2026-02-17 14:01:00). Therefore, its test RMSPE
+is undefined, and CMA is excluded from the final aggregate metrics.
+The chronological split and evaluation protocol are unchanged.
+
+- Original results: `results/experiment_results.csv` (1,200 rows)
+- Valid-target results: `results/experiment_results_valid_targets.csv`
+  (1,160 rows, 29 targets, 0 missing RMSPE values)
+
+The main findings remain: head-only fine-tuning performs well with limited
+target data (RMSPE 0.3172 at 1%), compared with scratch training (0.5066).
+At 100% target data, head-only fine-tuning (0.3045) and scratch (0.3049)
+are nearly identical.
