@@ -68,12 +68,12 @@ drop `--out-format csv`.
 ```bash
 # 1. download (see docs/DATA.md) -> data/raw/*.parquet
 # 2. build the dataset (~2-3 min for ~200 tickers)
-python -I scripts/build_dataset.py --config configs/example.yaml
+python -I scripts/build_dataset.py --config configs/final_v2.yaml
 # 3. inspect results/liquidity_audit.csv and results/discard_report.csv,
-#    then FIX the liquidity thresholds in configs/example.yaml and rebuild.
+#    then FIX the liquidity thresholds in configs/final_v2.yaml and rebuild.
 # 4. quick plumbing check, then the full sweep:
-python -I scripts/run_experiments.py --config configs/example.yaml --quick
-python -I scripts/run_experiments.py --config configs/example.yaml
+python -I scripts/run_experiments.py --config configs/final_v2.yaml --quick
+python -I scripts/run_experiments.py --config configs/final_v2.yaml
 ```
 
 Outputs: `results/experiment_results.csv`, `results/efficiency_summary.csv`,
@@ -84,7 +84,7 @@ and `results/rmspe_curve_<TICKER>.png`.
 ```bash
 # aggregate tables + plots for the write-up (fast); add --source-count for the
 # source-stock-count study (slower):
-python -I scripts/run_analysis.py --config configs/example.yaml --source-count
+python -I scripts/run_analysis.py --config configs/final_v2.yaml --source-count
 ```
 
 ### Raw-vs-Clean robustness (optional)
