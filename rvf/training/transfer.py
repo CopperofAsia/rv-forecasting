@@ -75,7 +75,11 @@ def zero_shot(windows: pd.DataFrame, ticker: str, *, pretrained: PretrainResult,
     import torch
 
     tgt = windows[(windows["ticker"] == ticker) & (windows["split"] == "test")]
-    model = VolMLP(len(FEATURE_NAMES), hidden=grid.hidden)
+    model = VolMLP(len(FEATURE_NAMES), hidden=grid.hidden,
+                   dropout=grid.dropout, output=grid.output,
+                   target_space=grid.target_space,
+                   log_sigma_min=grid.log_sigma_min,
+                   log_sigma_max=grid.log_sigma_max)
     model.load_state_dict(pretrained.state_dict)
     X = pretrained.scaler.transform(tgt) if len(tgt) else np.empty((0, len(FEATURE_NAMES)))
     y = tgt["label_sigma30"].to_numpy(dtype=float)

@@ -1,16 +1,8 @@
 """Training loop + small prespecified hyperparameter grid (proposal 4.3).
 
-Training duration and learning rate are selected from a SMALL fixed grid using
-validation loss (MSE on sigma30). The grid is prespecified here, not tuned per
-result. `train_model` trains one configuration; `select_and_train` runs the grid
-and keeps the configuration with the best validation RMSPE.
-
-Design notes:
-  * Loss is MSE on the sigma30 scale (simple, stable); the reported metric is
-    RMSPE, computed separately on val/test.
-  * Early stopping on validation loss with a patience window.
-  * A fine-tuning entry point accepts an initial state_dict (from pretraining)
-    and an `output_only` flag to freeze the body.
+Loss space follows `GridConfig.target_space`:
+  * "raw": MSE on sigma30 (old behavior; softplus output).
+  * "log": MSE on log-sigma, prediction exp'd back before RMSPE.
 """
 from __future__ import annotations
 
@@ -33,6 +25,11 @@ class GridConfig:
     batch_size: int = 256
     hidden: tuple[int, ...] = (64, 32)
     weight_decay: float = 1e-5
+    dropout: float = 0.0
+    output: str = "softplus"
+    target_space: str = "raw"
+    log_sigma_min: float = -9.5
+    log_sigma_max: float = -4.0
 
 
 @dataclass
@@ -49,15 +46,40 @@ def _to_tensor(X: np.ndarray, y: np.ndarray) -> tuple[torch.Tensor, torch.Tensor
             torch.as_tensor(y, dtype=torch.float32))
 
 
+def _loss_and_sigma(model: VolMLP, X: torch.Tensor, y: torch.Tensor,
+                    target_space: str) -> tuple[torch.Tensor, torch.Tensor]:
+    out = model(X)
+    if target_space == "log":
+        y_log = torch.log(y + 1e-8).clamp(min=model.log_sigma_min, max=model.log_sigma_max)
+        pred = out.clamp(min=model.log_sigma_min, max=model.log_sigma_max)
+        loss = nn.functional.mse_loss(pred, y_log)
+        pred_sigma = torch.exp(pred)
+    else:
+        loss = nn.functional.mse_loss(out, y)
+        pred_sigma = out
+    return loss, pred_sigma
+
+
 def train_model(X_tr, y_tr, X_va, y_va, *, lr: float, grid: GridConfig,
                 seed: int = 0, init_state: dict | None = None,
                 output_only: bool = False) -> FitResult:
-    """Train one configuration; return the best-by-val-loss checkpoint."""
     set_seed(seed)
     n_features = X_tr.shape[1]
-    model = VolMLP(n_features, hidden=grid.hidden)
+    model = VolMLP(n_features, hidden=grid.hidden, dropout=grid.dropout,
+                   output=grid.output, target_space=grid.target_space,
+                   log_sigma_min=grid.log_sigma_min,
+                   log_sigma_max=grid.log_sigma_max)
     if init_state is not None:
         model.load_state_dict(init_state)
+    elif grid.target_space == "log":
+        # Initialise the head bias at the median log-label so the initial
+        # prediction is exp(median) ~ label scale, not exp(0)=1. Without this,
+        # small fractions never reach the label range within max_epochs.
+        import torch as _torch
+        with _torch.no_grad():
+            y_log_med = float(_torch.log(_torch.as_tensor(y_tr, dtype=_torch.float32) + 1e-8).median())
+            y_log_med = max(model.log_sigma_min, min(model.log_sigma_max, y_log_med))
+            model.head.bias.fill_(y_log_med)
     if output_only:
         model.freeze_body()
         params = model.output_only_params()
@@ -66,7 +88,6 @@ def train_model(X_tr, y_tr, X_va, y_va, *, lr: float, grid: GridConfig,
         params = model.parameters()
 
     opt = torch.optim.Adam(params, lr=lr, weight_decay=grid.weight_decay)
-    loss_fn = nn.MSELoss()
     Xtr, ytr = _to_tensor(X_tr, y_tr)
     Xva, yva = _to_tensor(X_va, y_va)
     n = Xtr.shape[0]
@@ -83,15 +104,16 @@ def train_model(X_tr, y_tr, X_va, y_va, *, lr: float, grid: GridConfig,
         for i in range(0, n, grid.batch_size):
             idx = perm[i:i + grid.batch_size]
             opt.zero_grad()
-            pred = model(Xtr[idx])
-            loss = loss_fn(pred, ytr[idx])
+            loss, _ = _loss_and_sigma(model, Xtr[idx], ytr[idx], grid.target_space)
             loss.backward()
             opt.step()
-        # validation
         model.eval()
         with torch.no_grad():
-            vpred = model(Xva)
-            vloss = float(loss_fn(vpred, yva)) if Xva.shape[0] else float("inf")
+            if Xva.shape[0]:
+                vloss, _ = _loss_and_sigma(model, Xva, yva, grid.target_space)
+                vloss = float(vloss)
+            else:
+                vloss = float("inf")
         history.append(vloss)
         if vloss < best_val - 1e-9:
             best_val = vloss
@@ -103,15 +125,18 @@ def train_model(X_tr, y_tr, X_va, y_va, *, lr: float, grid: GridConfig,
     model.load_state_dict(best_state)
     model.eval()
     with torch.no_grad():
-        vpred = model(Xva).numpy() if Xva.shape[0] else np.array([])
-    val_metric = rmspe(y_va, vpred).rmspe if Xva.shape[0] else float("nan")
+        if Xva.shape[0]:
+            _, vpred = _loss_and_sigma(model, Xva, yva, grid.target_space)
+            vpred_np = vpred.numpy()
+        else:
+            vpred_np = np.array([])
+    val_metric = rmspe(y_va, vpred_np).rmspe if Xva.shape[0] else float("nan")
     return FitResult(model, val_metric, lr, best_epoch, history)
 
 
 def select_and_train(X_tr, y_tr, X_va, y_va, *, grid: GridConfig, seed: int = 0,
                      init_state: dict | None = None, output_only: bool = False
                      ) -> FitResult:
-    """Run the LR grid; keep the configuration with the best validation RMSPE."""
     best: FitResult | None = None
     for lr in grid.learning_rates:
         res = train_model(X_tr, y_tr, X_va, y_va, lr=lr, grid=grid, seed=seed,
@@ -128,4 +153,4 @@ def predict(model: VolMLP, X: np.ndarray) -> np.ndarray:
     model.eval()
     if X.shape[0] == 0:
         return np.array([])
-    return model(torch.as_tensor(X, dtype=torch.float32)).numpy()
+    return model.predict_sigma(torch.as_tensor(X, dtype=torch.float32)).numpy()

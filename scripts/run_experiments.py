@@ -71,8 +71,19 @@ def main() -> None:
     part = _load_partition(cfg.results_dir)
 
     seeds = (0,) if args.quick else cfg.seeds
-    grid = (GridConfig(learning_rates=(1e-2,), max_epochs=40, patience=8)
-            if args.quick else GridConfig())
+    m = cfg.model
+    kw = dict(
+        learning_rates=m.learning_rates, hidden=m.hidden, dropout=m.dropout,
+        output=m.output, target_space=m.target_space,
+        log_sigma_min=m.log_sigma_min, log_sigma_max=m.log_sigma_max,
+        max_epochs=m.max_epochs, patience=m.patience,
+        batch_size=m.batch_size, weight_decay=m.weight_decay,
+    )
+    if args.quick:
+        kw["learning_rates"] = (1e-2,)
+        kw["max_epochs"] = 40
+        kw["patience"] = 8
+    grid = GridConfig(**kw)
 
     results_path = os.path.join(cfg.results_dir, "experiment_results.csv")
     # Resume: skip targets already in the results CSV (unless --fresh).

@@ -111,8 +111,25 @@ class DataConfig:
 
 
 @dataclass
+class ModelConfig:
+    """Neural model + training-grid settings (overridable from YAML)."""
+    output: str = "softplus"
+    target_space: str = "raw"
+    log_sigma_min: float = -9.5
+    log_sigma_max: float = -4.0
+    hidden: tuple[int, ...] = (64, 32)
+    dropout: float = 0.0
+    learning_rates: tuple[float, ...] = (1e-2, 1e-3)
+    max_epochs: int = 200
+    patience: int = 20
+    batch_size: int = 256
+    weight_decay: float = 1e-5
+
+
+@dataclass
 class Config:
     data: DataConfig = field(default_factory=DataConfig)
+    model: ModelConfig = field(default_factory=ModelConfig)
     fractions: tuple[float, ...] = TARGET_FRACTIONS
     efficiency_tolerance: float = EFFICIENCY_TOLERANCE
     seeds: tuple[int, ...] = (0, 1, 2)    # evaluation seeds (proposal 4.3/5.1)
