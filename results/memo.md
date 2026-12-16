@@ -12,8 +12,8 @@
 *   **微调策略**：全参数微调（Full fine-tune）与仅限输出层微调（Head-only）对照。
 
 ### 3. 超参网格（Hyperparameter Grid）
-*   **学习率**：Scratch (1e-2, 1e-3)；微调额外尝试 (1e-4, 3e-4, 1e-3)
-*   **训练轮数**：最大 200，Patience=20 (基于验证集 RMSPE 早停)
+* **学习率**：Scratch 和 Fine-tuning 均尝试 (1e-2, 1e-3)，根据验证集 RMSPE 选择最终模型。
+*   **训练轮数**：最大 200，Patience=20 (基于验证集 log-MSE 早停)
 *   **Batch Size**：256
 *   **权重衰减**：1e-5
 *   **Target 数据比例**：0%, 1%, 5%, 10%, 25%, 50%, 100%
