@@ -62,3 +62,6 @@ results/*
 data/raw_version/
 data/processed_raw/
 results_raw/
+
+# Docs
+docs/Presentation_Video_Requirement.md
