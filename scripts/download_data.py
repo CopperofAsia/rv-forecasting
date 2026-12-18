@@ -27,6 +27,7 @@ import json
 import os
 import sys
 import time
+from tqdm import tqdm
 from datetime import date
 
 import requests
@@ -140,10 +141,12 @@ def main() -> None:
     print(f"Downloading {len(tickers)} tickers (version={args.version}) -> {args.out}")
 
     counts = {"ok": 0, "skip": 0}
-    for i, tk in enumerate(tickers, 1):
+    pbar = tqdm(tickers, desc="downloading", unit="ticker")
+    for i, tk in enumerate(pbar, 1):
         status = download_one(tk, args.out, args.version, key)
         counts[status] += 1
-        print(f"[{i}/{len(tickers)}] {tk}: {status}")
+        pbar.set_postfix(ok=counts["ok"], skip=counts["skip"],
+                         last=f"{tk}:{status}")
         if status == "ok":
             time.sleep(MIN_INTERVAL)
 

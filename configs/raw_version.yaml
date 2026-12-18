@@ -37,6 +37,12 @@ data:
     test_frac: 0.20
     seed: 0
 
+model:
+  output: linear
+  target_space: log
+  log_sigma_min: -9.5
+  log_sigma_max: -4.0
+
 fractions: [0.0, 0.01, 0.05, 0.10, 0.25, 0.50, 1.00]
 efficiency_tolerance: 1.05
 seeds: [0, 1, 2]

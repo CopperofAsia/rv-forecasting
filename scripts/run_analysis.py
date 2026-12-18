@@ -73,9 +73,18 @@ def main() -> None:
         targets = list(part.target_tickers[: args.sc_targets])
         print(f"\nSource-count study: counts={counts}, targets={targets}, "
               f"fractions={args.sc_fractions}")
+        m = cfg.model
+        kw = dict(
+            learning_rates=m.learning_rates, hidden=m.hidden, dropout=m.dropout,
+            output=m.output, target_space=m.target_space,
+            log_sigma_min=m.log_sigma_min, log_sigma_max=m.log_sigma_max,
+            max_epochs=m.max_epochs, patience=m.patience,
+            batch_size=m.batch_size, weight_decay=m.weight_decay,
+        )
+        grid = GridConfig(**kw)
         sc = run_source_count(windows, part, counts=counts, targets=targets,
                               fractions=args.sc_fractions, seeds=(0,),
-                              grid=GridConfig())
+                              grid=grid)
         sc.to_csv(os.path.join(out, "source_count.csv"), index=False)
         R.plot_source_count(sc, os.path.join(out, "source_count.png"))
         print("source_count (mean RMSPE by n_source x fraction):")
