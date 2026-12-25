@@ -2,7 +2,7 @@ data:
   raw_dir: data/raw
   file_glob: "*.parquet"
   snapshot:
-    download_date: "2026-11-16"
+    download_date: "2026-12-24"
     cleaning_version: clean
   liquidity:
     max_gap_rate: 0.30

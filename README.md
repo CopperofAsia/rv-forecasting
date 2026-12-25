@@ -1,160 +1,63 @@
-# rv-forecasting
+# 跨股票迁移学习：用更少历史预测日内波动率
 
-Data-efficient realized-volatility forecasting via cross-stock transfer learning
-(DDA4220 project). The question: does pretraining a small MLP on *source* stocks
-let a held-out *target* stock reach a good 30-minute realized-volatility forecast
-with less of its own history than training from scratch?
+DDA4220 深度学习课程项目。我们研究：**用其他股票预训练一个小型神经网络，能否减少预测目标股未来 30 分钟已实现波动率所需的本股历史？**
 
-See `docs/DDA4220_Project_Proposal.pdf` for the full design and
-`docs/DATA.md` for how to obtain the dataset.
+在 29 只有效目标股上，以各股全量训练误差的 1.05 倍为门槛，**首次达标所需训练比例的中位数从从头训练的 25% 降到仅微调输出层的 5%**。在 1% 训练预算下，仅微调输出层的平均误差比从头训练低 37.4%，但只在 7 只股票上优于直接使用预训练模型。低预算下的大部分收益在预训练阶段就已获得。 [最终报告](docs/reports/DDA4220_Final_Report_2.pdf)
 
-## Status
+## 研究过程
 
-Implemented: **Phases 0–6**. The data layer (loading, liquidity audit,
-window/label construction, chronological splits with a disjoint source/target
-partition and shared leakage cutoff, feature scaling, nested fractions), the
-baselines (persistence, linear, HAR), the target-only MLP, source pretraining +
-fine-tuning (full and output-layer-only), the RMSPE / data-efficiency metrics,
-and the experiment orchestrator with RMSPE-vs-fraction plots. The main experiment is completed. Remaining work includes optional 10-minute horizon analysis, robustness checks, and final paper integration.
+1. **筛选股票。** 使用 HF Data Library 提供的 IEX 美股一分钟行情，主实验采用 2026 年 11 月 16 日下载的 Clean 快照。一只股票至少要有 250 个交易日同时满足三个日度条件：缺口率不超过 30%，观测分钟线不少于 200 根，成交额不少于 100 万美元。下载的 200 只股票中有 148 只通过筛选，分为 118 只源股和 30 只目标股。CMA 在共享测试期内没有有效窗口，最终评估覆盖 29 只目标股。
+2. **构建输入和标签。** 每隔 30 分钟设置一个预测时点，用过去半小时的波动率、收益率统计量、成交量、价格振幅、观测覆盖率和日内时刻组成 8 个特征。标签是随后 30 分钟内有效的一分钟对数收益率平方和的平方根。预测时点的收盘价用于计算第一笔未来收益。窗口保持在同一交易日内，缺失分钟保留为空，未来窗口至少要有 20 笔有效收益。
+3. **划分时间和训练预算。** 源股和目标股互不重合。按汇总后的预测时点设置共享时间切点，划分约 60% 训练、20% 验证、20% 测试。源股预训练使用预测时点早于共享验证起点的窗口，并留出源股池末尾 10% 做内部验证。每只目标股按时间取训练期最早的 1%、5%、10%、25%、50% 或 100% 窗口。同一预算下，各拟合方法使用相同的目标训练样本，验证与测试期固定。
+4. **比较训练方法。** 使用同一套双隐藏层 MLP（64、32 个单元），比较从头训练、全参数微调、仅微调输出层和零样本迁移。零样本迁移直接使用源股模型，占用 0% 目标训练预算。仅微调输出层更新 33 个参数，并沿用源股的特征标准化参数。全参数微调使用当前目标训练子集重新拟合标准化参数。统计基线包括沿用上一窗口波动率、线性回归和 HAR 风格回归，两种回归使用完整目标训练集。
+5. **根据中期表现调整模型。** 中期的 `softplus` 初始输出约为 0.693，真实波动率通常只有 0.001–0.003。最终版改为预测对数波动率、使用对数空间的均方误差，并用训练标签的对数中位数初始化新模型的输出层偏置。全量从头训练的 RMSPE 从中期约 0.77 降到最终的 0.3049。此次调整联合改变了多项训练设置，各项改动的独立贡献尚未通过消融实验量化。 [中期报告](docs/reports/DDA4220_Midterm_Report.pdf) · [最终配置](configs/final_v2.yaml)
 
-## Layout
+## 实验结果
 
-```
-rvf/
-  config.py            prespecified constants (fractions, 1.05x criterion, splits)
-  data/
-    calendar.py        session + early-close exclusions
-    loader.py          load 1-min bars; per-stock liquidity audit + screening
-    windows.py         feature windows + RV30 -> sigma30 labels (no look-ahead)
-    splits.py          source/target partition, shared cutoff, scaler, fractions
-    datamodule.py      assemble (X,y) arrays per stage; scaler fit on permitted rows
-  models/
-    baselines.py       persistence, linear regression, HAR-style
-    mlp.py             small MLP, softplus nonnegative output
-  training/
-    trainer.py         Adam + prespecified LR/epoch grid, early stop, multi-seed
-    transfer.py        source pretrain, fine-tune (full/head), zero-shot 0% point
-  eval/
-    metrics.py         RMSPE (+zero-label handling), D_m(f), efficiency threshold
-    experiment.py      methods x fractions x targets x seeds comparison
-    plots.py           RMSPE-vs-fraction curves
-  utils/seeding.py     reproducible seeding
-configs/example.yaml   per-run overrides (set the data snapshot here)
-scripts/
-  download_data.py        batch-download bars from the HF Data Library API
-  make_synthetic_data.py  synthetic fixture to test without the real download
-  build_dataset.py        Phase-1 driver: raw bars -> processed windows + reports
-  run_experiments.py      Phase 2-6 driver: comparison -> results + plots
-tests/
-  test_data_layer.py      leakage / label / fraction checks
-  test_models_eval.py     metrics / baselines / training smoke test
-```
+主指标为 **RMSPE（均方根百分比误差）**，越低越好。测试时只计入真实波动率为正的窗口。神经网络结果先对每只股票的三个随机种子取平均，再对 29 只目标股等权平均。表中的百分比表示用于拟合的目标训练窗口占比。 [逐股结果 CSV](results/experiment_results_valid_targets.csv)
 
-## Quick start (synthetic, no download needed)
+| 方法 | 0% | 1% | 5% | 10% | 25% | 50% | 100% |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 从头训练 | — | 0.5066 | 0.4022 | 0.4009 | 0.3486 | 0.3262 | 0.3049 |
+| 全参数微调 | — | 0.4140 | 0.3524 | 0.3521 | 0.3306 | 0.3161 | 0.3058 |
+| 仅微调输出层 | — | **0.3172** | **0.3131** | **0.3178** | **0.3168** | **0.3092** | **0.3045** |
+| 零样本迁移 | 0.3163 | — | — | — | — | — | — |
+
+固定基线的平均 RMSPE 分别为 **0.4509**（沿用上一窗口）、**0.3532**（线性回归）和 **0.4132**（HAR 风格回归）。
+
+- **同等低预算下，预训练明显降低误差。** 在 1% 预算下，仅微调输出层在 27/29 只股票上优于从头训练。零样本迁移的平均误差为 0.3163，略低于仅微调输出层的 0.3172。微调相对零样本迁移只在 7/29 只股票上降低了误差。
+- **达标所需数据量取决于股票。** 逐股以全量从头训练 RMSPE 的 1.05 倍为门槛，只在实际测试过的预算中寻找首次达标点。仅微调输出层在 1% 预算下有 12/29 只股票达标，首次达标比例的中位数为 5%，全参数微调和从头训练均为 25%。
+- **目标历史充足时，迁移优势缩小。** 使用 100% 目标训练窗口后，三种拟合方法的平均 RMSPE 都接近 0.305，低于线性回归基线的 0.3532。
+
+主实验覆盖一个 IEX Clean 快照、一组股票与日期划分，以及一个 30 分钟预测跨度。所有正预算实验都用完整的目标验证期选模型，因此训练预算仅衡量拟合阶段的数据用量。仅微调输出层与全参数微调在冻结范围和特征标准化上均有差异，当前实验无法分离两者的影响。仓库提供 Raw 与 Clean 的比较脚本，最终结果基于 Clean 快照。 [最终报告](docs/reports/DDA4220_Final_Report_2.pdf)
+
+## 复现实验
+
+按[数据获取说明](docs/DATA.md)下载同一批股票的 Clean 一分钟 Parquet 文件，放入 `data/raw/`。原始行情需要自行获取。若使用不同下载批次，在配置的 `data.snapshot.download_date` 中记录实际日期，结果可能随快照变化。
 
 ```bash
-pip install -r requirements.txt            # or: numpy pandas pyyaml pyarrow
-python -I scripts/make_synthetic_data.py --out data/raw --n-tickers 8 --days 90 --format csv
-python -I tests/test_data_layer.py         # all checks should pass
-python -I scripts/build_dataset.py --config configs/example.yaml --out-format csv
-```
-
-With the real IEX data, download per `docs/DATA.md`, set
-`data.snapshot.download_date` in the config, use `file_glob: "*.parquet"`, and
-drop `--out-format csv`.
-
-## Full run (real data)
-
-```bash
-# 1. download (see docs/DATA.md) -> data/raw/*.parquet
-# 2. build the dataset (~2-3 min for ~200 tickers)
+python -m pip install -r requirements.txt
 python -I scripts/build_dataset.py --config configs/final_v2.yaml
-# 3. inspect results/liquidity_audit.csv and results/discard_report.csv,
-#    then FIX the liquidity thresholds in configs/final_v2.yaml and rebuild.
-# 4. quick plumbing check, then the full sweep:
-python -I scripts/run_experiments.py --config configs/final_v2.yaml --quick
 python -I scripts/run_experiments.py --config configs/final_v2.yaml
+python -I scripts/run_analysis.py --config configs/final_v2.yaml
 ```
 
-Outputs: `results/experiment_results.csv`, `results/efficiency_summary.csv`,
-and `results/rmspe_curve_<TICKER>.png`.
+数据构建会生成窗口文件、流动性审计表、窗口丢弃统计和股票划分。实验会生成逐股成绩 `results/experiment_results.csv`、达标统计 `results/efficiency_summary.csv` 及逐股曲线，分析脚本会把汇总产物写入 `results/report/`。默认运行会复用已有成绩和预训练缓存。复跑主实验时使用独立的输出目录，避免混用快速检查或其他配置下的结果。
 
-### Report artifacts & secondary analyses
+不下载行情也可以运行数据层和模型测试：
 
 ```bash
-# aggregate tables + plots for the write-up (fast); add --source-count for the
-# source-stock-count study (slower):
-python -I scripts/run_analysis.py --config configs/final_v2.yaml --source-count
+python -I tests/test_data_layer.py
+python -I tests/test_models_eval.py
 ```
 
-### Raw-vs-Clean robustness (optional)
+## 目录索引
 
-Download the SAME tickers with `--version raw` into `data/raw_version/`, then
-build reusing the Clean partition so the comparison is apples-to-apples:
-
-```bash
-python -I scripts/download_data.py --top 200 --version raw --out data/raw_version
-python -I scripts/build_dataset.py  --config configs/raw_version.yaml \
-    --reuse-partition results/partition.json
-python -I scripts/run_experiments.py --config configs/raw_version.yaml
-python -I scripts/compare_versions.py     # writes results/report/clean_vs_raw.*
-```
-
-## Leakage controls (why the data layer is built this way)
-
-- Features at decision time *t* use only bars at/before *t*; the label uses only
-  the future *(t, t+30min]* window. The two never share a bar.
-- Decision points step by the horizon, so feature windows never contain another
-  window's future label.
-- Source and target stock sets are disjoint. Source pretraining uses only bars
-  strictly before the shared `val_start` cutoff, so nothing from the target
-  evaluation period leaks in through another stock.
-- Nested fractions take the earliest chronological rows, so each smaller budget
-  is a prefix of the larger one; the same rows feed scratch and fine-tuning.
-- The feature standardizer is fit only on rows permitted to the training stage.
-
-
-## Update (Models & Experiments) — 2026-12
-
-针对中期报告中“神经网络未能击败线性基线”的问题，我们进行了深入诊断和代码修复。
-
-### 1. 诊断发现 (Diagnosis)
-The original output parameterization was poorly matched to the scale of
-the volatility target. The initial softplus output was approximately 0.693,
-while the target sigma values were around 0.001–0.003. We changed the model
-to predict log sigma and used target-scale bias initialization. This
-modification substantially improved optimization and predictive performance.
-
-The experiment supports the effectiveness of the revised parameterization.
-However, the exact contribution of each change (output space, loss,
-initialization, and training settings) has not been isolated through
-ablation experiments, so we do not claim that output parameterization
-alone explains the entire improvement.
-
-### 2. 代码修改 (Fix)
-- `rvf/models/mlp.py`：增加 `output` 和 `target_space` 参数。最终配置为 `output="linear"` 且 `target_space="log"`，即直接预测 \(\log \sigma_{30}\)。
-- `rvf/training/trainer.py`：损失函数改为对数空间的 MSE，并在模型初始化时用训练集标签的中位数初始化 Head bias。同时，在推理阶段加上物理边界截断 \([-9.5, -4.0]\)，防止指数爆炸。
-- `rvf/data/splits.py`：修复了标准化器对近恒定列的溢出警告。
-
-### 3. 最终配置与结果 (Final Config & Results)
-- 最终配置文件：`configs/final_v2.yaml`。
-- 主对比结果：修复后 `scratch@100%` 的 RMSPE 从中期报告的约 0.77 大幅下降至 0.3049，**成功击败了线性基线（0.3532）**。Full fine-tuning 在 1% 数据下达到 0.4140；Head-only fine-tuning 达到 0.3172，Zero-shot Transfer 为 0.3163，证明了跨股迁移学习的数据效率优势。
-- 运行方式：`python -I scripts/run_experiments.py --config configs/final_v2.yaml`
-
-## Final Evaluation Note — 2026-12
-
-The final aggregate evaluation uses 29 valid target stocks.
-
-CMA was assigned as a target stock, but it has no samples in the shared
-test period (starting at 2026-02-17 14:01:00). Therefore, its test RMSPE
-is undefined, and CMA is excluded from the final aggregate metrics.
-The chronological split and evaluation protocol are unchanged.
-
-- Original results: `results/experiment_results.csv` (1,200 rows)
-- Valid-target results: `results/experiment_results_valid_targets.csv`
-  (1,160 rows, 29 targets, 0 missing RMSPE values)
-
-The main findings remain: head-only fine-tuning performs well with limited
-target data (RMSPE 0.3172 at 1%), compared with scratch training (0.5066).
-At 100% target data, head-only fine-tuning (0.3045) and scratch (0.3049)
-are nearly identical.
+| 路径 | 内容 |
+| --- | --- |
+| [`configs/`](configs/) | 主实验与 Raw 对照配置 |
+| [`rvf/data/`](rvf/data/) | 行情加载、窗口构建、时间划分与标准化 |
+| [`rvf/models/`](rvf/models/) 与 [`rvf/training/`](rvf/training/) | 统计基线、MLP、源股预训练和目标股微调 |
+| [`rvf/eval/`](rvf/eval/) | 误差计算、数据预算对照与汇总 |
+| [`scripts/`](scripts/) | 下载、建集、运行和分析入口 |
+| [`docs/`](docs/) 与 [`results/`](results/) | 研究报告和已归档实验成绩 |

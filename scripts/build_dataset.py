@@ -74,10 +74,9 @@ def main() -> None:
         # assignment and cutoffs as the reference run, or the comparison is not
         # apples-to-apples. Load them from an existing partition.json. Any stock
         # not eligible in this version is dropped from its set (reported).
-        import json as _json
         from rvf.data.splits import Partition
         with open(args.reuse_partition) as fh:
-            ref = _json.load(fh)
+            ref = json.load(fh)
         elig = set(eligible)
         src = tuple(t for t in ref["source_tickers"] if t in elig)
         tgt = tuple(t for t in ref["target_tickers"] if t in elig)
