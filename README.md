@@ -1,39 +1,39 @@
-# 跨股票迁移学习：用更少历史预测日内波动率
+# Cross-Stock Transfer Learning: Forecasting Intraday Volatility with Less Historical Data
 
-DDA4220 深度学习课程项目。我们研究：**用其他股票预训练一个小型神经网络，能否减少预测目标股未来 30 分钟已实现波动率所需的本股历史？**
+This DDA4220 Deep Learning course project asks **whether pretraining a small neural network on other stocks can reduce the amount of historical data needed from a target stock to forecast its realized volatility over the next 30 minutes.**
 
-在 29 只有效目标股上，以各股全量训练误差的 1.05 倍为门槛，**首次达标所需训练比例的中位数从从头训练的 25% 降到仅微调输出层的 5%**。在 1% 训练预算下，仅微调输出层的平均误差比从头训练低 37.4%，但只在 7 只股票上优于直接使用预训练模型。低预算下的大部分收益在预训练阶段就已获得。 [最终报告](docs/reports/DDA4220_Final_Report_2.pdf)
+For each of the 29 eligible target stocks, we set an error threshold of 1.05 times the error of a model trained from scratch on the full training set. **The median fraction of training data needed to first meet this threshold fell from 25% when training from scratch to 5% when fine-tuning only the output layer.** With a 1% training budget, fine-tuning only the output layer reduced mean error by 37.4% compared with training from scratch, but it outperformed the pretrained model used directly on only 7 stocks. Pretraining accounted for most of the gains at low budgets. [Final report](docs/reports/DDA4220_Final_Report_2.pdf)
 
-## 研究过程
+## Research process
 
-1. **筛选股票。** 使用 HF Data Library 提供的 IEX 美股一分钟行情，主实验采用 2026 年 11 月 16 日下载的 Clean 快照。一只股票至少要有 250 个交易日同时满足三个日度条件：缺口率不超过 30%，观测分钟线不少于 200 根，成交额不少于 100 万美元。下载的 200 只股票中有 148 只通过筛选，分为 118 只源股和 30 只目标股。CMA 在共享测试期内没有有效窗口，最终评估覆盖 29 只目标股。
-2. **构建输入和标签。** 每隔 30 分钟设置一个预测时点，用过去半小时的波动率、收益率统计量、成交量、价格振幅、观测覆盖率和日内时刻组成 8 个特征。标签是随后 30 分钟内有效的一分钟对数收益率平方和的平方根。预测时点的收盘价用于计算第一笔未来收益。窗口保持在同一交易日内，缺失分钟保留为空，未来窗口至少要有 20 笔有效收益。
-3. **划分时间和训练预算。** 源股和目标股互不重合。按汇总后的预测时点设置共享时间切点，划分约 60% 训练、20% 验证、20% 测试。源股预训练使用预测时点早于共享验证起点的窗口，并留出源股池末尾 10% 做内部验证。每只目标股按时间取训练期最早的 1%、5%、10%、25%、50% 或 100% 窗口。同一预算下，各拟合方法使用相同的目标训练样本，验证与测试期固定。
-4. **比较训练方法。** 使用同一套双隐藏层 MLP（64、32 个单元），比较从头训练、全参数微调、仅微调输出层和零样本迁移。零样本迁移直接使用源股模型，占用 0% 目标训练预算。仅微调输出层更新 33 个参数，并沿用源股的特征标准化参数。全参数微调使用当前目标训练子集重新拟合标准化参数。统计基线包括沿用上一窗口波动率、线性回归和 HAR 风格回归，两种回归使用完整目标训练集。
-5. **根据中期表现调整模型。** 中期的 `softplus` 初始输出约为 0.693，真实波动率通常只有 0.001–0.003。最终版改为预测对数波动率、使用对数空间的均方误差，并用训练标签的对数中位数初始化新模型的输出层偏置。全量从头训练的 RMSPE 从中期约 0.77 降到最终的 0.3049。此次调整联合改变了多项训练设置，各项改动的独立贡献尚未通过消融实验量化。 [中期报告](docs/reports/DDA4220_Midterm_Report.pdf) · [最终配置](configs/final_v2.yaml)
+1. **Stock selection.** We used one-minute IEX market data for U.S. stocks from the HF Data Library. The main experiment used the Clean snapshot downloaded on November 16, 2026. Each stock needed at least 250 trading days on which it met all three daily criteria. The gap rate had to be at most 30%, with at least 200 observed one-minute bars and at least $1 million in trading value. Of the 200 stocks downloaded, 148 passed screening. We split them into 118 source stocks and 30 target stocks. CMA had no valid windows during the shared test period, leaving 29 target stocks for evaluation.
+2. **Features and labels.** We set forecast times every 30 minutes. The eight features captured volatility, return statistics, trading volume, price range and observation coverage over the preceding half hour, along with the time of day. The label was the square root of the sum of squared valid one-minute log returns over the next 30 minutes. We used the closing price at the forecast time to calculate the first future return. Each window stayed within a single trading day. We left missing minutes blank and required at least 20 valid returns in the forecast window.
+3. **Time splits and training budgets.** The source and target stocks were disjoint. We pooled forecast times to define common cutoffs for approximately 60% training, 20% validation and 20% testing. For source pretraining, we used windows with forecast times before the shared validation period and reserved the last 10% of the pooled source windows for internal validation. For each target stock, we took the earliest 1%, 5%, 10%, 25%, 50% or 100% of its training windows in chronological order. At each budget, all methods fitted on target data used the same training samples. The validation and test periods stayed fixed.
+4. **Training methods.** We used the same MLP with two hidden layers of 64 and 32 units to compare training from scratch, full fine-tuning, output-layer-only fine-tuning and zero-shot transfer. Zero-shot transfer used the source model directly, consuming 0% of the target training budget. Fine-tuning only the output layer updated 33 parameters and retained the source feature standardization parameters. Full fine-tuning re-estimated the standardization parameters on the current target training subset. Statistical baselines included carrying forward the previous window’s volatility, linear regression and HAR-style regression. Both regressions used the full target training set.
+5. **Model revisions after the midterm evaluation.** The midterm model’s initial `softplus` output was about 0.693, while observed volatility typically ranged from 0.001 to 0.003. The final model predicted log volatility and minimized mean squared error in log space. We initialized the output bias of each new model to the median of the log-transformed training labels. With the full training set, RMSPE for training from scratch fell from about 0.77 at midterm to 0.3049 in the final experiment. We changed several training settings together and have yet to quantify their individual contributions through ablation studies. [Midterm report](docs/reports/DDA4220_Midterm_Report.pdf) · [Final configuration](configs/final_v2.yaml)
 
-## 实验结果
+## Results
 
-主指标为 **RMSPE（均方根百分比误差）**，越低越好。测试时只计入真实波动率为正的窗口。神经网络结果先对每只股票的三个随机种子取平均，再对 29 只目标股等权平均。表中的百分比表示用于拟合的目标训练窗口占比。 [逐股结果 CSV](results/experiment_results_valid_targets.csv)
+The primary metric is **root mean squared percentage error (RMSPE)**. Lower values are better. We evaluated only test windows with positive observed volatility. For neural networks, we first averaged results across three random seeds per stock and then gave each of the 29 target stocks equal weight. The percentages in the table indicate the fraction of target training windows used for fitting. [Per-stock results (CSV)](results/experiment_results_valid_targets.csv)
 
-| 方法 | 0% | 1% | 5% | 10% | 25% | 50% | 100% |
+| Method | 0% | 1% | 5% | 10% | 25% | 50% | 100% |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 从头训练 | — | 0.5066 | 0.4022 | 0.4009 | 0.3486 | 0.3262 | 0.3049 |
-| 全参数微调 | — | 0.4140 | 0.3524 | 0.3521 | 0.3306 | 0.3161 | 0.3058 |
-| 仅微调输出层 | — | **0.3172** | **0.3131** | **0.3178** | **0.3168** | **0.3092** | **0.3045** |
-| 零样本迁移 | 0.3163 | — | — | — | — | — | — |
+| Training from scratch | — | 0.5066 | 0.4022 | 0.4009 | 0.3486 | 0.3262 | 0.3049 |
+| Full fine-tuning | — | 0.4140 | 0.3524 | 0.3521 | 0.3306 | 0.3161 | 0.3058 |
+| Output-layer-only fine-tuning | — | **0.3172** | **0.3131** | **0.3178** | **0.3168** | **0.3092** | **0.3045** |
+| Zero-shot transfer | 0.3163 | — | — | — | — | — | — |
 
-固定基线的平均 RMSPE 分别为 **0.4509**（沿用上一窗口）、**0.3532**（线性回归）和 **0.4132**（HAR 风格回归）。
+Mean RMSPE for the fixed baselines was **0.4509** for carrying forward the previous window’s volatility, **0.3532** for linear regression and **0.4132** for HAR-style regression.
 
-- **同等低预算下，预训练明显降低误差。** 在 1% 预算下，仅微调输出层在 27/29 只股票上优于从头训练。零样本迁移的平均误差为 0.3163，略低于仅微调输出层的 0.3172。微调相对零样本迁移只在 7/29 只股票上降低了误差。
-- **达标所需数据量取决于股票。** 逐股以全量从头训练 RMSPE 的 1.05 倍为门槛，只在实际测试过的预算中寻找首次达标点。仅微调输出层在 1% 预算下有 12/29 只股票达标，首次达标比例的中位数为 5%，全参数微调和从头训练均为 25%。
-- **目标历史充足时，迁移优势缩小。** 使用 100% 目标训练窗口后，三种拟合方法的平均 RMSPE 都接近 0.305，低于线性回归基线的 0.3532。
+- **Pretraining substantially reduced error at the same low budget.** At the 1% budget, fine-tuning only the output layer outperformed training from scratch on 27 of 29 stocks. Zero-shot transfer achieved a slightly lower mean error of 0.3163 compared with 0.3172 for output-layer-only fine-tuning. Fine-tuning reduced error relative to zero-shot transfer on just 7 of 29 stocks.
+- **The amount of data needed to meet the threshold varied by stock.** For each stock, we set the threshold at 1.05 times its RMSPE when trained from scratch on the full training set. We recorded the smallest tested budget that met the threshold. With output-layer-only fine-tuning, 12 of 29 stocks met the threshold at 1%. The median minimum budget was 5% for output-layer-only fine-tuning and 25% for both full fine-tuning and training from scratch.
+- **The advantage of transfer learning narrowed as more target history became available.** With 100% of the target training windows, all three fitted methods achieved a mean RMSPE near 0.305, below the linear regression baseline of 0.3532.
 
-主实验覆盖一个 IEX Clean 快照、一组股票与日期划分，以及一个 30 分钟预测跨度。所有正预算实验都用完整的目标验证期选模型，因此训练预算仅衡量拟合阶段的数据用量。仅微调输出层与全参数微调在冻结范围和特征标准化上均有差异，当前实验无法分离两者的影响。仓库提供 Raw 与 Clean 的比较脚本，最终结果基于 Clean 快照。 [最终报告](docs/reports/DDA4220_Final_Report_2.pdf)
+The main experiment covered one IEX Clean snapshot, one split of stocks and dates, and a single 30-minute forecast horizon. All experiments with positive budgets used the full target validation period for model selection, so the budget measures only the data used for fitting. The two fine-tuning methods differed in both which layers were frozen and how features were standardized. The experiment cannot isolate the effects of these two choices. The repository includes scripts for comparing Raw and Clean data. The final results use the Clean snapshot. [Final report](docs/reports/DDA4220_Final_Report_2.pdf)
 
-## 复现实验
+## Reproducing the experiments
 
-按[数据获取说明](docs/DATA.md)下载同一批股票的 Clean 一分钟 Parquet 文件，放入 `data/raw/`。原始行情需要自行获取。若使用不同下载批次，在配置的 `data.snapshot.download_date` 中记录实际日期，结果可能随快照变化。
+Follow the [data acquisition instructions](docs/DATA.md) to download the one-minute Clean Parquet files for the same stocks and place them in `data/raw/`. You need to obtain the market data yourself. If you use a different snapshot, record the actual download date in `data.snapshot.download_date` in the configuration. Results may vary across snapshots.
 
 ```bash
 python -m pip install -r requirements.txt
@@ -42,22 +42,22 @@ python -I scripts/run_experiments.py --config configs/final_v2.yaml
 python -I scripts/run_analysis.py --config configs/final_v2.yaml
 ```
 
-数据构建会生成窗口文件、流动性审计表、窗口丢弃统计和股票划分。实验会生成逐股成绩 `results/experiment_results.csv`、达标统计 `results/efficiency_summary.csv` 及逐股曲线，分析脚本会把汇总产物写入 `results/report/`。默认运行会复用已有成绩和预训练缓存。复跑主实验时使用独立的输出目录，避免混用快速检查或其他配置下的结果。
+The dataset builder produces window files, a liquidity audit table, counts of discarded windows and stock splits. The experiments generate per-stock scores in `results/experiment_results.csv`, threshold attainment statistics in `results/efficiency_summary.csv` and per-stock curves. The analysis script writes summary outputs to `results/report/`. By default, runs reuse existing scores and cached pretrained models. When rerunning the main experiment, use a separate output directory to avoid mixing results from quick checks or other configurations.
 
-不下载行情也可以运行数据层和模型测试：
+You can run the data layer and model tests without downloading market data.
 
 ```bash
 python -I tests/test_data_layer.py
 python -I tests/test_models_eval.py
 ```
 
-## 目录索引
+## Repository structure
 
-| 路径 | 内容 |
+| Path | Contents |
 | --- | --- |
-| [`configs/`](configs/) | 主实验与 Raw 对照配置 |
-| [`rvf/data/`](rvf/data/) | 行情加载、窗口构建、时间划分与标准化 |
-| [`rvf/models/`](rvf/models/) 与 [`rvf/training/`](rvf/training/) | 统计基线、MLP、源股预训练和目标股微调 |
-| [`rvf/eval/`](rvf/eval/) | 误差计算、数据预算对照与汇总 |
-| [`scripts/`](scripts/) | 下载、建集、运行和分析入口 |
-| [`docs/`](docs/) 与 [`results/`](results/) | 研究报告和已归档实验成绩 |
+| [`configs/`](configs/) | Configurations for the main experiment and the Raw data comparison |
+| [`rvf/data/`](rvf/data/) | Market data loading, window construction, time splits and standardization |
+| [`rvf/models/`](rvf/models/) and [`rvf/training/`](rvf/training/) | Statistical baselines, MLP, source pretraining and target fine-tuning |
+| [`rvf/eval/`](rvf/eval/) | Error metrics, training budget comparisons and aggregation |
+| [`scripts/`](scripts/) | Entry points for downloading data, building the dataset, running experiments and analyzing results |
+| [`docs/`](docs/) and [`results/`](results/) | Research reports and archived experiment results |
